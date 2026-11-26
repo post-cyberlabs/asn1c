@@ -1,0 +1,4 @@
+# Build and generation outputs
+/asn1c
+/.asn1c-install/
+/out/
