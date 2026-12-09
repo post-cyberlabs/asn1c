@@ -1,0 +1,123 @@
+diff -ruN a/skeletons/asn_codecs.h b/skeletons/asn_codecs.h
+--- a/skeletons/asn_codecs.h
++++ b/skeletons/asn_codecs.h
+@@ -48,6 +48,12 @@
+ 	 * the error occurred.
+ 	 */
+ 	unsigned int preserve_partial_decoding:1;
++
++	/*
++	 * Opt-in BER tolerance hooks, see asn_ber_tolerance_t in ber_decoder.h.
++	 * NULL (the default) keeps strict BER decoding.
++	 */
++	const struct asn_ber_tolerance_s *ber_tolerance;
+ } asn_codec_ctx_t;
+ 
+ /*
+diff -ruN a/skeletons/ber_decoder.c b/skeletons/ber_decoder.c
+--- a/skeletons/ber_decoder.c
++++ b/skeletons/ber_decoder.c
+@@ -204,9 +204,18 @@
+ 		} else {
+ 			if(last_tag_form != tlv_constr
+ 			&& last_tag_form != -1) {
+-				ASN_DEBUG("last_tag_form %d != %d",
++				const asn_ber_tolerance_t *tol = opt_codec_ctx
++					? opt_codec_ctx->ber_tolerance : 0;
++				/* Only the outermost TLV may be tolerated. */
++				if(!(step == 0 && tol && tol->tag_form_mismatch
++				     && tol->tag_form_mismatch(tol->key, td, ptr,
++						tlv_tag, tlv_constr) == 1)) {
++					ASN_DEBUG("last_tag_form %d != %d",
++						last_tag_form, tlv_constr);
++					RETURN(RC_FAIL);
++				}
++				ASN_DEBUG("last_tag_form %d != %d tolerated",
+ 					last_tag_form, tlv_constr);
+-				RETURN(RC_FAIL);
+ 			}
+ 		}
+ 
+diff -ruN a/skeletons/ber_decoder.h b/skeletons/ber_decoder.h
+--- a/skeletons/ber_decoder.h
++++ b/skeletons/ber_decoder.h
+@@ -6,6 +6,7 @@
+ #define	_BER_DECODER_H_
+ 
+ #include <asn_application.h>
++#include <ber_tlv_tag.h>
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -18,6 +19,43 @@
+ struct asn_codec_ctx_s;		/* Forward declaration */
+ 
+ /*
++ * Opt-in BER tolerance hooks (postlabs ber_tolerance_hook.patch).
++ *
++ * Install one through asn_codec_ctx_t.ber_tolerance to let the caller accept
++ * specific identifier-octet deviations that a strict decoder rejects, such as
++ * a TCAP component identifier 0xB1 sent in place of 0xA1 (Invoke).
++ * With no hooks installed, decoding is unchanged.
++ *
++ * Each hook is called only at a point where the strict decoder would fail,
++ * so a decode that calls a hook is never a strictly valid one: the caller
++ * must record every call and mark the result as malformed.
++ * tlv_ptr points at the identifier octet inside the caller's input buffer.
++ * Any hook may be NULL. Hooks return 1 to accept and 0 to keep the failure.
++ */
++typedef struct asn_ber_tolerance_s {
++    /*
++     * CHOICE BER decoder: tag is not one of choice_td's alternatives.
++     * To decode it as an alternative anyway, store that alternative's tag
++     * in *tag_out and return 1. The CHOICE fails if *tag_out is unknown too.
++     */
++    int (*choice_unknown_tag)(void *key,
++                              const struct asn_TYPE_descriptor_s *choice_td,
++                              const void *tlv_ptr, ber_tlv_tag_t tag,
++                              ber_tlv_tag_t *tag_out);
++    /*
++     * ber_check_tags(): the outermost TLV of td has the primitive/constructed
++     * form opposite to the one td requires (constructed is the form found).
++     * Return 1 to continue. Lengths are still read per the form found, so a
++     * primitive TLV never gets an indefinite length.
++     */
++    int (*tag_form_mismatch)(void *key,
++                             const struct asn_TYPE_descriptor_s *td,
++                             const void *tlv_ptr, ber_tlv_tag_t tag,
++                             int constructed);
++    void *key; /* Passed back to each hook unchanged. */
++} asn_ber_tolerance_t;
++
++/*
+  * The BER decoder of any type.
+  * This function may be invoked directly from the application.
+  * Decodes BER, DER and CER data (DER and CER are different subsets of BER).
+diff -ruN a/skeletons/constr_CHOICE_ber.c b/skeletons/constr_CHOICE_ber.c
+--- a/skeletons/constr_CHOICE_ber.c
++++ b/skeletons/constr_CHOICE_ber.c
+@@ -191,6 +191,24 @@
+             t2m = (const asn_TYPE_tag2member_t *)bsearch(&key,
+                     specs->tag2el, specs->tag2el_count,
+                     sizeof(specs->tag2el[0]), _search4tag);
++            if(!t2m && specs->ext_start == -1 && opt_codec_ctx
++               && opt_codec_ctx->ber_tolerance
++               && opt_codec_ctx->ber_tolerance->choice_unknown_tag) {
++                const asn_ber_tolerance_t *tol = opt_codec_ctx->ber_tolerance;
++                ber_tlv_tag_t substitute = tlv_tag;
++                /* One substitution only, and it must name a known alternative. */
++                if(tol->choice_unknown_tag(tol->key, td, ptr, tlv_tag,
++                                           &substitute) == 1) {
++                    key.el_tag = substitute;
++                    t2m = (const asn_TYPE_tag2member_t *)bsearch(&key,
++                            specs->tag2el, specs->tag2el_count,
++                            sizeof(specs->tag2el[0]), _search4tag);
++                    ASN_DEBUG("Tag %s in %s tolerated as %s: %s",
++                              ber_tlv_tag_string(tlv_tag), td->name,
++                              ber_tlv_tag_string(substitute),
++                              t2m ? "known" : "unknown");
++                }
++            }
+             if(t2m) {
+                 /*
+                  * Found the element corresponding to the tag.

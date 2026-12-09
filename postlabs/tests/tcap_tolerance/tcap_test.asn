@@ -1,0 +1,148 @@
+-- Minimal TCAP schema for the BER tolerance tests.
+--
+-- TCMessage and its envelope are copied from postlabs/tcap/tcap.asn, and
+-- Component, Invoke, ReturnResult, ReturnError and Reject from
+-- postlabs/gsm_map/GSMMAP.asn (both IMPLICIT TAGS). Only the MAP operation and
+-- error code types are reduced to INTEGER, so the generated type names and
+-- tags match the full codec that postlabs/tcap_tolerance is written for.
+
+TCAPToleranceTest DEFINITIONS IMPLICIT TAGS ::=
+BEGIN
+
+TCMessage ::= CHOICE {
+	unidirectional	[APPLICATION 1] IMPLICIT Unidirectional,
+	begin		[APPLICATION 2] IMPLICIT Begin,
+	end		[APPLICATION 4] IMPLICIT End,
+	continue	[APPLICATION 5] IMPLICIT Continue,
+	abort		[APPLICATION 7] IMPLICIT Abort
+}
+
+Unidirectional ::= SEQUENCE {
+	dialoguePortion	DialoguePortion OPTIONAL,
+	components	ComponentPortion
+}
+
+Begin ::= SEQUENCE {
+	otid		OrigTransactionID,
+	dialoguePortion	DialoguePortion OPTIONAL,
+	components	ComponentPortion OPTIONAL
+}
+
+End ::= SEQUENCE {
+	dtid		DestTransactionID,
+	dialoguePortion	DialoguePortion OPTIONAL,
+	components	ComponentPortion OPTIONAL
+}
+
+Continue ::= SEQUENCE {
+	otid		OrigTransactionID,
+	dtid		DestTransactionID,
+	dialoguePortion	DialoguePortion OPTIONAL,
+	components	ComponentPortion OPTIONAL
+}
+
+Abort ::= SEQUENCE {
+	dtid		DestTransactionID,
+	reason		AbortReason OPTIONAL
+}
+
+AbortReason ::= CHOICE {
+	p-abortCause	P-AbortCause,
+	u-abortCause	DialoguePortion
+}
+
+DialoguePortion ::= [APPLICATION 11] EXPLICIT EXTERNAL
+
+OrigTransactionID ::= [APPLICATION 8] IMPLICIT OCTET STRING (SIZE (1..4))
+DestTransactionID ::= [APPLICATION 9] IMPLICIT OCTET STRING (SIZE (1..4))
+
+P-AbortCause ::= [APPLICATION 10] IMPLICIT INTEGER {
+	unrecognizedMessageType (0),
+	unrecognizedTransactionID (1),
+	badlyFormattedTransactionPortion (2),
+	incorrectTransactionPortion (3),
+	resourceLimitation (4) } (0..127)
+
+ComponentPortion ::= [APPLICATION 12] IMPLICIT SEQUENCE SIZE (1..MAX) OF Component
+
+Component ::= CHOICE {
+	invoke			[1] Invoke,
+	returnResultLast	[2] ReturnResult,
+	returnError		[3] ReturnError,
+	reject			[4] Reject,
+	returnResultNotLast	[7] ReturnResult
+}
+
+Invoke ::= SEQUENCE {
+	invokeID		InvokeIdType,
+	linkedID		[0] InvokeIdType OPTIONAL,
+	opCode			MAP-OPERATION,
+	invokeparameter		InvokeParameter OPTIONAL
+}
+
+InvokeParameter ::= ANY
+
+ReturnResult ::= SEQUENCE {
+	invokeID		InvokeIdType,
+	resultretres		SEQUENCE {
+		opCode			MAP-OPERATION,
+		returnparameter		ReturnResultParameter OPTIONAL
+	} OPTIONAL
+}
+
+ReturnResultParameter ::= ANY
+
+ReturnError ::= SEQUENCE {
+	invokeID		InvokeIdType,
+	errorCode		MAP-ERROR,
+	parameter		ReturnErrorParameter OPTIONAL
+}
+
+ReturnErrorParameter ::= ANY
+
+Reject ::= SEQUENCE {
+	invokeIDRej CHOICE {
+		derivable		InvokeIdType,
+		not-derivable		NULL },
+	problem CHOICE {
+		generalProblem		[0] GeneralProblem,
+		invokeProblem		[1] InvokeProblem,
+		returnResultProblem	[2] ReturnResultProblem,
+		returnErrorProblem	[3] ReturnErrorProblem }
+}
+
+InvokeIdType ::= INTEGER (-128..127)
+
+MAP-OPERATION ::= CHOICE {
+	localValue	INTEGER,
+	globalValue	OBJECT IDENTIFIER
+}
+
+MAP-ERROR ::= CHOICE {
+	localValue	INTEGER,
+	globalValue	OBJECT IDENTIFIER
+}
+
+GeneralProblem ::= INTEGER {
+	unrecognizedComponent (0),
+	mistypedComponent (1),
+	badlyStructuredComponent (2) }
+
+InvokeProblem ::= INTEGER {
+	duplicateInvokeID (0),
+	unrecognizedOperation (1),
+	mistypedParameter (2),
+	resourceLimitation (3) }
+
+ReturnResultProblem ::= INTEGER {
+	unrecognizedInvokeID (0),
+	returnResultUnexpected (1),
+	mistypedParameter (2) }
+
+ReturnErrorProblem ::= INTEGER {
+	unrecognizedInvokeID (0),
+	returnErrorUnexpected (1),
+	unrecognizedError (2),
+	unexpectedError (3) }
+
+END
